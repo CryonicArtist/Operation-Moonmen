@@ -1,0 +1,425 @@
+---
+title: "Logistic Regression Analysis of Well-Switching Behavior in Bangladesh"
+author: "Soumil Gandhi"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: cosmo
+    highlight: tango
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.align = "center")
+```
+
+# Introduction
+
+## Background and Public Health Context
+
+Groundwater contamination by naturally occurring arsenic is one of the most severe environmental public health crises in South Asia, affecting an estimated 100 million people in Bangladesh and neighboring regions (Gelman & Hill, 2007). Arsenic is a cumulative poison; chronic ingestion through drinking water substantially increases the risk of skin lesions, cardiovascular disease, and cancers of the skin, bladder, and lungs, with health risks rising proportionally to cumulative exposure. Although surface water is abundant in rural Bangladesh, it is heavily contaminated with microbial pathogens that cause acute waterborne diseases, making deep tube wells the primary source of safe drinking water.
+
+To address this crisis, a joint research team from the United States and Bangladesh tested all tube wells in an area of Araihazar upazila, Bangladesh, and labeled each well as either **safe** (arsenic concentration below the Bangladeshi national standard of $0.5$ in units of hundreds of micrograms per liter, or $50\,\mu\text{g/L}$) or **unsafe** (arsenic concentration above $0.5$). Spatial mapping revealed that safe and unsafe wells are heavily intermingled within villages, meaning that most households with contaminated wells live within walking distance of a safe alternative. Following the testing and educational campaign, researchers returned several years later to record whether households with unsafe wells had switched to a nearby safe well.
+
+Understanding what drives household well-switching behavior is vital for **public health officials, environmental engineers, and policymakers**. Because installing new deep tube wells is costly, knowing whether households respond primarily to health risk (arsenic concentration), physical convenience (distance), or socioeconomic factors (education and community involvement) allows authorities to design targeted infrastructure investments and behavioral interventions.
+
+## Description of the Dataset and Variables
+
+The dataset (`wells.txt`) consists of $n = 3,020$ households in Araihazar upazila whose original drinking wells were classified as unsafe (arsenic $> 0.5$). For each household $i = 1, \dots, 3020$, the following variables are recorded:
+
+* **Response Variable (`switch`, $Y_i \in \{0, 1\}$):** A binary indicator equal to $1$ if household $i$ switched to a safe well by the follow-up survey, and $0$ if the household continued using its own unsafe well.
+* **Intercept Term ($z_{i,1} = 1$):** A constant column of ones included to estimate the baseline log-odds.
+* **Arsenic Concentration (`arsenic`, $z_{i,2}$):** The measured arsenic level of the household's original well, expressed in **hundreds of micrograms per liter** ($100\,\mu\text{g/L}$). All values exceed the $0.5$ safety threshold.
+* **Distance to Nearest Safe Well (`dist`, $z_{i,3}$):** The physical distance, measured in **meters**, from household $i$ to the closest known safe well.
+* **Community Organization Membership (`assoc`, $z_{i,4} \in \{0, 1\}$):** A binary indicator equal to $1$ if any member of household $i$ is active in community organizations, and $0$ otherwise.
+* **Education Level (`educ`, $z_{i,5}$):** The number of **years of formal education** completed by the head of household (or most educated household member).
+
+## Statistical Model and Research Questions
+
+To model the probability that a household switches wells as a function of these covariates, we formulate a multiple logistic regression model. Let $z_i = (z_{i,1}, z_{i,2}, z_{i,3}, z_{i,4}, z_{i,5})^\top$ denote the covariate vector for household $i$, and let $\beta = (\beta_1, \beta_2, \beta_3, \beta_4, \beta_5)^\top$ denote the unknown vector of regression coefficients. Conditional on $z_i$, the response follows a Bernoulli distribution:
+
+$$
+Y_i \mid z_i \sim \text{Bernoulli}(\pi_i)
+$$
+
+where the probability of switching wells, $\pi_i = P(Y_i = 1 \mid z_i)$, is linked to the linear predictor $\eta_i = z_i^\top \beta$ via the logistic (inverse-logit) function:
+
+$$
+\pi_i = \frac{1}{1 + e^{-z_i^\top \beta}} = \frac{e^{z_i^\top \beta}}{1 + e^{z_i^\top \beta}}, \quad i = 1, \dots, n.
+$$
+
+Equivalently, the log-odds (logit) of switching wells is linear in the explanatory variables:
+
+$$
+\log\left(\frac{\pi_i}{1 - \pi_i}\right) = \beta_1 + \beta_2 \,\text{arsenic}_i + \beta_3 \,\text{dist}_i + \beta_4 \,\text{assoc}_i + \beta_5 \,\text{educ}_i.
+$$
+
+### Key Research Questions
+
+1. **Risk Sensitivity:** Does higher arsenic contamination in a household's existing well substantially increase the probability of switching, or do households treat all unsafe wells similarly once they cross the $0.5$ threshold?
+2. **Spatial Friction:** How strongly does the physical distance to the nearest safe well deter households from switching?
+3. **Socioeconomic & Social Capital Effects:** After controlling for contamination severity and distance, do higher education levels (`educ`) and active participation in community organizations (`assoc`) increase a household's likelihood of adopting a safe water source?
+
+---
+
+# Exploratory Data Analysis
+
+We begin by loading the dataset from the course repository and inspecting summary statistics for all variables.
+
+```{r load-data}
+wells <- read.table(
+  file = url("https://michaeljauch.github.io/STA4102Data/wells.txt"),
+  sep = " ",
+  header = TRUE
+)
+
+# Verify dimensions and display summary statistics
+dim(wells)
+summary(wells)
+```
+
+### Observations from Summary Statistics
+
+* **Switching Rate (`switch`):** The sample mean of `switch` is $0.5752$, indicating that approximately **57.5%** ($1,737$ out of $3,020$) of households with unsafe wells switched to a safe well during the study period, while **42.5%** remained on their contaminated well.
+* **Arsenic Levels (`arsenic`):** Because only unsafe wells were included in the follow-up study, the minimum value is $0.51$ (just above the $0.50$ threshold). The distribution is noticeably **right-skewed**: the median is $1.30$ ($130\,\mu\text{g/L}$), the mean is $1.66$, and the maximum reaches $9.65$ ($965\,\mu\text{g/L}$ — nearly 20 times the safety limit).
+* **Distance (`dist`):** Distance to the nearest safe well ranges from $0.39\,\text{m}$ to $339.53\,\text{m}$. Again, the distribution is **right-skewed**, with a median of $36.76\,\text{m}$ compared to a mean of $48.33\,\text{m}$, showing that half of all affected households live within 37 meters of a safe well, while a smaller tail faces walks exceeding 150–300 meters.
+* **Community Association (`assoc`):** Roughly **42.3%** of households have at least one member active in a community organization.
+* **Education (`educ`):** Years of education span from $0$ to $17$ years, with a median of $5$ years and an interquartile range from $0$ to $8$ years, reflecting substantial variation in formal schooling across households.
+
+## Distributions of Numeric Explanatory Variables
+
+Next, we visualize the empirical distributions of the three continuous/numeric predictors (`arsenic`, `dist`, and `educ`) using histograms with carefully chosen axis limits and bin widths.
+
+```{r eda-histograms, fig.width=11, fig.height=4}
+par(mfrow = c(1, 3), mar = c(4.5, 4.2, 3, 1.2))
+
+# 1. Histogram of Arsenic Concentration
+hist(wells$arsenic,
+     breaks = seq(0.5, 10, by = 0.25),
+     xlim = c(0, 10),
+     ylim = c(0, 500),
+     col = "#4E79A7",
+     border = "white",
+     main = "Distribution of Well Arsenic Level",
+     xlab = "Arsenic Concentration (100s of ug/L)",
+     ylab = "Number of Households")
+abline(v = 0.5, col = "firebrick", lwd = 2, lty = 2)
+
+# 2. Histogram of Distance to Nearest Safe Well
+hist(wells$dist,
+     breaks = seq(0, 350, by = 10),
+     xlim = c(0, 350),
+     ylim = c(0, 450),
+     col = "#59A14F",
+     border = "white",
+     main = "Distance to Nearest Safe Well",
+     xlab = "Distance (meters)",
+     ylab = "Number of Households")
+
+# 3. Histogram of Education
+hist(wells$educ,
+     breaks = seq(-0.5, 17.5, by = 1),
+     xlim = c(0, 18),
+     ylim = c(0, 1000),
+     col = "#F28E2B",
+     border = "white",
+     main = "Distribution of Household Education",
+     xlab = "Education (years)",
+     ylab = "Number of Households")
+
+par(mfrow = c(1, 1))
+```
+
+### Comments on Distributions
+
+* **Arsenic (`arsenic`):** Strongly unimodal and right-skewed, with the highest concentration of wells falling between $0.5$ and $2.0$ ($50\text{–}200\,\mu\text{g/L}$) and a long upper tail extending toward $10$.
+* **Distance (`dist`):** Exhibits a sharp peak near $0\text{–}50\,\text{m}$ and decays smoothly as distance increases, confirming the spatial intermingling of safe and unsafe wells noted in Figure 5.7 of Gelman & Hill (2007).
+* **Education (`educ`):** Shows a large spike at $0$ years (nearly $900$ household heads had no formal schooling), followed by smaller peaks around $5$ years (primary schooling) and $10$ years (secondary schooling).
+
+---
+
+# Model Fitting via Maximum Likelihood (Newton's Method)
+
+## Mathematical Formulation of Newton's Method
+
+To estimate $\beta = (\beta_1, \dots, \beta_5)^\top$, we maximize the log-likelihood function across all $n = 3,020$ independent Bernoulli observations:
+
+$$
+\ell(\beta) = \sum_{i=1}^{n} \left[ Y_i \log(\pi_i) + (1 - Y_i)\log(1 - \pi_i) \right] = \sum_{i=1}^{n} \left[ Y_i (z_i^\top \beta) - \log\left(1 + e^{z_i^\top \beta}\right) \right].
+$$
+
+Because $\ell(\beta)$ is strictly concave (provided $Z$ has full column rank), there is a unique global Maximum Likelihood Estimate (MLE) $\hat{\beta}$ satisfying the score equations $\nabla \ell(\hat{\beta}) = 0$. Since no closed-form solution exists, we apply **Newton's method (Newton-Raphson)**.
+
+Let $y = (Y_1, \dots, Y_n)^\top$ be the response vector, $Z$ be the $n \times 5$ design matrix whose $i$-th row is $z_i^\top$, and $\pi(\beta) = (\pi_1(\beta), \dots, \pi_n(\beta))^\top$ be the vector of fitted probabilities. The gradient (score vector) and Hessian matrix of $\ell(\beta)$ are:
+
+$$
+\nabla \ell(\beta) = Z^\top (y - \pi(\beta)), \qquad H(\beta) = \nabla^2 \ell(\beta) = -Z^\top W(\beta) Z
+$$
+
+where $W(\beta) = \text{diag}\big(\pi_i(\beta)(1 - \pi_i(\beta))\big)$ is an $n \times n$ diagonal weight matrix. Starting from an initial guess $\beta^{(0)} = (0, 0, 0, 0, 0)^\top$, Newton's method updates the parameter vector iteratively via:
+
+$$
+\beta^{(t+1)} = \beta^{(t)} - \left[H(\beta^{(t)})\right]^{-1} \nabla \ell(\beta^{(t)}) = \beta^{(t)} + \left(Z^\top W(\beta^{(t)}) Z\right)^{-1} Z^\top \left(y - \pi(\beta^{(t)})\right).
+$$
+
+At convergence, the inverse of the observed Fisher information matrix, $\mathcal{I}(\hat{\beta})^{-1} = \left(Z^\top W(\hat{\beta}) Z\right)^{-1}$, provides the asymptotic covariance matrix of $\hat{\beta}$, from which standard errors are computed as $\text{SE}(\hat{\beta}_j) = \sqrt{[\mathcal{I}(\hat{\beta})^{-1}]_{jj}}$.
+
+## R Implementation and Convergence Diagnostics
+
+```{r newton-mle}
+# Construct response vector y and design matrix Z
+n <- nrow(wells)
+y <- wells[, c("switch")]
+ones <- rep(1, n)
+Z <- as.matrix(cbind(ones, wells[, c("arsenic", "dist", "assoc", "educ")]))
+
+# Log-likelihood function (numerically stabilized)
+loglik <- function(beta, Z, y) {
+  eta <- as.vector(Z %*% beta)
+  log_1_plus_exp <- ifelse(eta > 0, eta + log1p(exp(-eta)), log1p(exp(eta)))
+  sum(y * eta - log_1_plus_exp)
+}
+
+# Newton's Method (Newton-Raphson) for Logistic Regression MLE
+newton_logistic <- function(Z, y, tol = 1e-10, max_iter = 50) {
+  p <- ncol(Z)
+  beta <- rep(0, p)
+  history <- data.frame(
+    Iteration = integer(),
+    LogLik    = numeric(),
+    GradNorm  = numeric(),
+    StepNorm  = numeric()
+  )
+  
+  for (iter in 1:max_iter) {
+    eta <- as.vector(Z %*% beta)
+    pi_hat <- 1 / (1 + exp(-eta))
+    
+    # Gradient and negative Hessian (Fisher Information)
+    grad <- as.vector(t(Z) %*% (y - pi_hat))
+    w <- pi_hat * (1 - pi_hat)
+    info_mat <- t(Z) %*% (Z * w)  # Equivalent to Z^T W Z
+    
+    # Newton update step: solve(Z^T W Z) %*% grad
+    step <- as.vector(solve(info_mat, grad))
+    beta_new <- beta + step
+    
+    ll_val <- loglik(beta_new, Z, y)
+    grad_norm <- sqrt(sum(grad^2))
+    step_norm <- sqrt(sum(step^2))
+    
+    history <- rbind(history, data.frame(
+      Iteration = iter,
+      LogLik    = ll_val,
+      GradNorm  = grad_norm,
+      StepNorm  = step_norm
+    ))
+    
+    beta <- beta_new
+    if (step_norm < tol && grad_norm < tol) {
+      break
+    }
+  }
+  
+  # Final Fisher information and covariance matrix at MLE
+  eta_final <- as.vector(Z %*% beta)
+  pi_final <- 1 / (1 + exp(-eta_final))
+  w_final <- pi_final * (1 - pi_final)
+  cov_mat <- solve(t(Z) %*% (Z * w_final))
+  
+  list(
+    beta = beta,
+    cov = cov_mat,
+    loglik = loglik(beta, Z, y),
+    history = history
+  )
+}
+
+# Run Newton's method
+fit_newton <- newton_logistic(Z, y)
+
+# Display iteration-by-iteration convergence history
+knitr::kable(
+  fit_newton$history,
+  digits = 10,
+  caption = "Table 1: Newton's Method Convergence Diagnostics"
+)
+```
+
+### Evidence of Convergence
+
+Table 1 demonstrates classic quadratic convergence of Newton's method:
+
+1. **Rapid Stabilization of Log-Likelihood:** The log-likelihood increases monotonically from its initial value at $\beta^{(0)} = 0$ ($\ell(\beta^{(0)}) = -2093.30$) and stabilizes completely at $\ell(\hat{\beta}) = -1959.286787$ by iteration 4.
+2. **Vanishing Gradient Norm:** By iteration 6, the Euclidean norm of the score vector $\|\nabla \ell(\beta^{(t)})\|_2$ drops to $< 10^{-11}$, confirming that the first-order optimality condition $\nabla \ell(\hat{\beta}) = 0$ is satisfied to machine precision.
+3. **Vanishing Step Size:** The parameter update norm $\|\beta^{(t+1)} - \beta^{(t)}\|_2$ falls below $10^{-10}$ on iteration 6, terminating the algorithm cleanly.
+
+## Parameter Estimates and Verification
+
+```{r parameter-table}
+beta_hat <- fit_newton$beta
+se_hat   <- sqrt(diag(fit_newton$cov))
+z_stat   <- beta_hat / se_hat
+p_val    <- 2 * pnorm(-abs(z_stat))
+odds_ratio <- exp(beta_hat)
+
+results_table <- data.frame(
+  Parameter  = c("Intercept (beta_1)", "Arsenic (beta_2)", "Distance (beta_3)", 
+                 "Assoc (beta_4)", "Education (beta_5)"),
+  Estimate   = beta_hat,
+  Std_Error  = se_hat,
+  z_value    = z_stat,
+  p_value    = p_val,
+  Odds_Ratio = odds_ratio
+)
+
+knitr::kable(
+  results_table,
+  digits = 5,
+  row.names = FALSE,
+  caption = "Table 2: Maximum Likelihood Parameter Estimates for Well-Switching Logistic Regression"
+)
+
+# Cross-check against R's built-in glm() function
+glm_check <- glm(switch ~ arsenic + dist + assoc + educ, data = wells, family = binomial)
+max_abs_diff <- max(abs(beta_hat - coef(glm_check)))
+cat("Maximum absolute difference between custom Newton MLE and glm():", max_abs_diff, "\n")
+```
+
+The custom Newton-Raphson implementation matches R's `glm()` output to within $10^{-15}$ (floating-point precision).
+
+---
+
+# Interpretation of Results
+
+To understand the practical magnitude of each numeric explanatory variable on the probability scale, we examine how the predicted probability of switching wells, $\hat{\pi}$, varies across the observed range of each continuous predictor (`arsenic`, `dist`, and `educ`) while holding all other explanatory variables fixed at their **sample median values**:
+
+* Median `arsenic` $= 1.30$ ($100\,\mu\text{g/L}$)
+* Median `dist` $= 36.76$ meters
+* Median `assoc` $= 0$ (no community organization membership)
+* Median `educ` $= 5$ years
+
+```{r interpretation-plots, fig.width=11, fig.height=4.2}
+# Compute sample medians for baseline reference household
+med_arsenic <- median(wells$arsenic)
+med_dist    <- median(wells$dist)
+med_assoc   <- median(wells$assoc)
+med_educ    <- median(wells$educ)
+
+# Helper function for logistic prediction
+inv_logit <- function(eta) 1 / (1 + exp(-eta))
+
+par(mfrow = c(1, 3), mar = c(4.5, 4.5, 3.2, 1.2))
+
+# --- Plot 1: Predicted Probability vs. Arsenic ---
+arsenic_seq <- seq(min(wells$arsenic), max(wells$arsenic), length.out = 200)
+eta_arsenic <- beta_hat[1] + beta_hat[2] * arsenic_seq + 
+               beta_hat[3] * med_dist + beta_hat[4] * med_assoc + beta_hat[5] * med_educ
+pi_arsenic  <- inv_logit(eta_arsenic)
+
+plot(arsenic_seq, pi_arsenic,
+     type = "l", lwd = 2.8, col = "#4E79A7",
+     xlim = c(0.5, 10),
+     ylim = c(0, 1),
+     xlab = "Arsenic Concentration (100s of ug/L)",
+     ylab = "Predicted Probability of Switching",
+     main = "Effect of Arsenic Level")
+grid(col = "gray85", lty = "dotted")
+points(med_arsenic, inv_logit(beta_hat[1] + beta_hat[2]*med_arsenic + beta_hat[3]*med_dist + 
+       beta_hat[4]*med_assoc + beta_hat[5]*med_educ), pch = 19, col = "firebrick", cex = 1.2)
+
+# --- Plot 2: Predicted Probability vs. Distance ---
+dist_seq <- seq(min(wells$dist), max(wells$dist), length.out = 200)
+eta_dist <- beta_hat[1] + beta_hat[2] * med_arsenic + 
+            beta_hat[3] * dist_seq + beta_hat[4] * med_assoc + beta_hat[5] * med_educ
+pi_dist  <- inv_logit(eta_dist)
+
+plot(dist_seq, pi_dist,
+     type = "l", lwd = 2.8, col = "#59A14F",
+     xlim = c(0, 340),
+     ylim = c(0, 1),
+     xlab = "Distance to Nearest Safe Well (meters)",
+     ylab = "Predicted Probability of Switching",
+     main = "Effect of Distance to Safe Well")
+grid(col = "gray85", lty = "dotted")
+points(med_dist, inv_logit(beta_hat[1] + beta_hat[2]*med_arsenic + beta_hat[3]*med_dist + 
+       beta_hat[4]*med_assoc + beta_hat[5]*med_educ), pch = 19, col = "firebrick", cex = 1.2)
+
+# --- Plot 3: Predicted Probability vs. Education ---
+educ_seq <- seq(min(wells$educ), max(wells$educ), length.out = 200)
+eta_educ <- beta_hat[1] + beta_hat[2] * med_arsenic + 
+            beta_hat[3] * med_dist + beta_hat[4] * med_assoc + beta_hat[5] * educ_seq
+pi_educ  <- inv_logit(eta_educ)
+
+plot(educ_seq, pi_educ,
+     type = "l", lwd = 2.8, col = "#F28E2B",
+     xlim = c(0, 17),
+     ylim = c(0, 1),
+     xlab = "Household Education (years)",
+     ylab = "Predicted Probability of Switching",
+     main = "Effect of Household Education")
+grid(col = "gray85", lty = "dotted")
+points(med_educ, inv_logit(beta_hat[1] + beta_hat[2]*med_arsenic + beta_hat[3]*med_dist + 
+       beta_hat[4]*med_assoc + beta_hat[5]*med_educ), pch = 19, col = "firebrick", cex = 1.2)
+
+par(mfrow = c(1, 1))
+```
+
+*(Note: Red dots indicate the baseline median household profile, where $\hat{\pi} \approx 0.582$.)*
+
+## Detailed Interpretation of Each Predictor
+
+1. **Arsenic Concentration (`arsenic`, $\hat{\beta}_2 = +0.4670$, $p < 0.0001$):**
+   * The positive slope confirms that households respond strongly to the **severity** of arsenic contamination rather than treating all unsafe wells identically.
+   * For a household at the median distance ($36.76\,\text{m}$) and median education ($5\,\text{years}$), increasing arsenic concentration from just above the safety limit ($0.51$) to $2.0$ raises the predicted probability of switching from **49.1%** to **65.8%**. When arsenic reaches extreme levels ($\ge 5.0$), the predicted probability exceeds **89%** and approaches $98\%$ near the sample maximum ($9.65$).
+   * In terms of odds, every $1\text{-unit}$ ($100\,\mu\text{g/L}$) increase in arsenic multiplies the odds of switching by $e^{0.4670} \approx 1.60$ (a **60% increase** in odds).
+
+2. **Distance to Nearest Safe Well (`dist`, $\hat{\beta}_3 = -0.0090$, $p < 0.0001$):**
+   * Distance acts as a powerful physical deterrent to well switching. While a 1-meter change appears small ($\hat{\beta}_3 = -0.0090$), every **100-meter** increase in distance reduces the log-odds by $-0.90$, multiplying the odds of switching by $e^{-0.90} \approx 0.41$ (a **59% reduction** in odds).
+   * Looking at the probability curve, a median household living immediately next to a safe well ($\text{dist} \approx 0\,\text{m}$) has a **65.9%** predicted probability of switching. At $100\,\text{m}$, that probability drops to **43.9%**, and by $250\text{–}340\,\text{m}$ it falls below **18%**.
+
+3. **Household Education (`educ`, $\hat{\beta}_5 = +0.0424$, $p < 0.0001$):**
+   * Education exhibits a statistically significant, positive, and nearly linear relationship with switching probability over the observed $0\text{–}17$ year range.
+   * Holding arsenic and distance at their medians, a household whose head has $0$ years of schooling has a **53.0%** predicted probability of switching, compared to **58.2%** at $5$ years, **63.2%** at $10$ years, and **69.9%** at $17$ years. Each additional year of education increases the odds of switching by roughly **4.3%** ($e^{0.0424} = 1.043$).
+
+4. **Community Organization Membership (`assoc`, $\hat{\beta}_4 = -0.1243$, $p = 0.102$):**
+   * Contrary to initial intuition, active participation in community organizations has a slightly negative point estimate and is **not statistically significant** at the $\alpha = 0.05$ level once arsenic level, distance, and education are controlled for.
+
+## Answering the Research Questions
+
+Together, the model estimates and probability curves directly answer the questions posed in the Introduction:
+
+* **Question 1 (Risk Sensitivity):** Yes—households do not merely react to a binary "safe vs. unsafe" label; they calibrate their behavior closely to the *magnitude* of arsenic contamination, switching at substantially higher rates when contamination is severe.
+* **Question 2 (Spatial Friction):** Distance is a primary bottleneck. Even when arsenic levels are moderately high, walking more than 100–150 meters to carry daily drinking water sharply curtails adoption.
+* **Question 3 (Socioeconomic & Social Capital Effects):** Formal education meaningfully increases switching behavior—likely reflecting better comprehension of long-term chronic health risks—whereas general community organization membership does not independently drive well switching.
+
+---
+
+# Conclusion
+
+## Summary of Findings
+
+Using Maximum Likelihood Estimation implemented via Newton's method, we modeled well-switching decisions among $3,020$ Bangladeshi households with arsenic-contaminated wells. Our findings demonstrate that household behavior is governed primarily by a trade-off between **perceived health risk** (`arsenic`, strongly positive) and **daily physical effort** (`dist`, strongly negative), reinforced by **educational attainment** (`educ`, moderately positive).
+
+## Public Health Relevance and Policy Implications
+
+These findings carry direct, actionable lessons for public health authorities and NGOs working on safe water access:
+
+1. **Targeted Well Installation to Reduce Distance:** Because switching probability falls steeply beyond $100\,\text{m}$, installing new community deep tube wells strategically in "safe-well deserts"—clusters where unsafe wells are more than $75\text{–}100\,\text{m}$ from the nearest safe alternative—will yield the largest gains in safe water adoption.
+2. **Focused Outreach for Moderate-Arsenic & Low-Education Households:** Households with moderately elevated arsenic ($0.5\text{–}1.5$) and lower levels of formal education are much less likely to switch than highly educated households or those with extreme contamination, even though chronic exposure at $1.0\text{–}1.5$ still poses serious cancer risks. Public health campaigns should emphasize that *all* wells above $0.5$ carry cumulative danger and provide accessible, visual risk communication tailored to households with limited formal schooling.
+
+## Additional Data That Would Enrich the Analysis
+
+To build a deeper behavioral understanding of arsenic mitigation, future data collection should capture:
+
+* **Social Ties and Well-Sharing Norms:** Information on kinship networks, neighbor relationships, and whether owners of safe wells actively welcomed or restricted neighbors from drawing water.
+* **Household Wealth and Well Ownership:** Socioeconomic indicators (income, land ownership) to distinguish households that switched to a neighbor's well from those wealthy enough to drill a new private safe well.
+* **Longitudinal Adherence:** Follow-up measurements verifying whether households that switched continued using safe wells over multiple years or reverted to closer contaminated wells during monsoon seasons.
+
+## Limitations of the Analysis
+
+1. **Observational Study Design:** Because arsenic levels, distances, and education were observed rather than randomly assigned, estimated relationships represent associations rather than strict causal effects; unmeasured confounders (such as household wealth or local village geography) could correlate with both distance/education and switching.
+2. **Functional Form Assumptions:** Our additive logistic regression assumes that log-odds vary linearly with `arsenic`, `dist`, and `educ` and ignores potential interaction effects (for example, whether high arsenic makes households willing to walk farther, i.e., an `arsenic * dist` interaction).
+3. **Binary Outcome Simplification:** Coding `switch` as $0$ or $1$ does not distinguish between switching to a neighbor's existing well versus drilling a new well, nor does it capture households that use safe water for drinking while still using contaminated well water for cooking.
